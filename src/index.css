@@ -1,0 +1,27 @@
+:root {
+  font-family:
+    "Segoe WPC",
+    "Segoe UI",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Ubuntu",
+    "Cantarell",
+    "Noto Sans",
+    sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+  color: #1c2536;
+  background: #f4f7fc;
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: linear-gradient(180deg, #f7f9fd 0%, #eef3fb 100%);
+}
