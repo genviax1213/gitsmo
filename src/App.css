@@ -98,6 +98,63 @@
   overflow: auto;
 }
 
+.left-pane h2,
+.right-pane h2 {
+  font-size: 1.08rem;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+}
+
+.left-pane h3,
+.right-pane h3 {
+  font-size: 0.94rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.left-pane p,
+.right-pane p,
+.left-pane span,
+.right-pane span,
+.left-pane label,
+.right-pane label {
+  font-size: 0.84rem;
+  font-weight: 330;
+}
+
+.left-pane .repo-form label,
+.right-pane .repo-form label {
+  font-size: 0.8rem;
+  font-weight: 420;
+}
+
+.left-pane .mini-row > span,
+.right-pane .mini-row > span {
+  font-size: 0.82rem;
+  font-weight: 400;
+}
+
+.left-pane .file-status,
+.right-pane .file-status {
+  font-size: 0.72rem;
+  font-weight: 320;
+}
+
+.right-pane .commit-body,
+.right-pane .diff-preview {
+  font-size: 0.8rem;
+}
+
+.right-pane .change-path {
+  font-size: 0.82rem;
+  font-weight: 370;
+}
+
+.right-pane .change-state {
+  font-size: 0.76rem;
+  font-weight: 420;
+}
+
 .panel h2,
 .panel h3 {
   margin: 0 0 0.75rem;
@@ -122,6 +179,7 @@
   color: var(--ink);
   padding: 0.56rem 0.68rem;
   font: inherit;
+  font-size: 0.8rem;
 }
 
 .stack { display: grid; gap: 0.45rem; margin-bottom: 0.75rem; }
@@ -252,15 +310,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 0.92rem;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .badges { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; justify-content: flex-end; }
-.badge { font-size: 0.67rem; line-height: 1; border-radius: 999px; padding: 0.18rem 0.4rem; border: 1px solid transparent; white-space: nowrap; }
+.badge { font-size: 0.67rem; line-height: 1; border-radius: 999px; padding: 0.18rem 0.4rem; border: 1px solid transparent; white-space: nowrap; font-weight: 400; }
 .badge-branch { border-color: rgba(224, 180, 74, 0.75); background: rgba(224, 180, 74, 0.2); color: var(--gold-soft); }
 .badge-tag { border-color: rgba(223, 232, 245, 0.4); background: rgba(223, 232, 245, 0.16); color: var(--ink-soft); }
 
-.commit-meta { color: var(--ink-muted); font-size: 0.75rem; font-weight: 350; }
+.commit-meta { color: var(--ink-muted); font-size: 0.75rem; font-weight: 400; }
 
 .right-pane { display: grid; grid-template-rows: auto 1fr; min-height: 0; }
 .details-wrap { overflow: auto; min-height: 0; }
