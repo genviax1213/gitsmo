@@ -37,3 +37,27 @@ textarea {
   font-family: inherit;
   font-weight: inherit;
 }
+
+/* Global dropdown contrast policy:
+ * Ensure selected/closed text, list options, and selected option remain readable.
+ */
+select {
+  color: #0a1730;
+  background-color: #f6f1e6;
+  border: 1px solid rgba(224, 180, 74, 0.72);
+}
+
+select:focus-visible {
+  outline: 2px solid #f3db98;
+  outline-offset: 1px;
+}
+
+select option {
+  color: #0a1730;
+  background-color: #f6f1e6;
+}
+
+select option:checked {
+  color: #0a1730;
+  background-color: #e0b44a;
+}

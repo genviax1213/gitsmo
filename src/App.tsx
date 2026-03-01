@@ -39,6 +39,17 @@ type CommitDetails = {
 }
 type ConflictFile = { path: string; state: string }
 type ReflogEntry = { hash: string; selector: string; subject: string; date: string }
+type RemoteInfo = { name: string; fetchUrl: string; pushUrl: string }
+type GitHostProvider = 'github' | 'gitlab' | 'bitbucket' | 'gitea'
+type CloneProtocol = 'https' | 'ssh'
+type RemoteHostRepo = {
+  id: string
+  name: string
+  fullName: string
+  httpUrl: string
+  sshUrl: string
+  defaultBranch?: string | null
+}
 
 const REPO_PATH_KEY = 'gitsmo:lastRepoPath'
 const LANE_COLORS = ['#61afef', '#98c379', '#e5c07b', '#e06c75', '#c678dd', '#56b6c2']
@@ -73,6 +84,20 @@ function App() {
   const [reflog, setReflog] = useState<ReflogEntry[]>([])
   const [reflogLoading, setReflogLoading] = useState(false)
   const [reflogError, setReflogError] = useState<string | null>(null)
+  const [remotes, setRemotes] = useState<RemoteInfo[]>([])
+  const [remoteLoading, setRemoteLoading] = useState(false)
+  const [remoteName, setRemoteName] = useState('origin')
+  const [remoteUrl, setRemoteUrl] = useState('')
+  const [remoteError, setRemoteError] = useState<string | null>(null)
+  const [hostProvider, setHostProvider] = useState<GitHostProvider>('github')
+  const [hostApiBaseUrl, setHostApiBaseUrl] = useState('https://api.github.com')
+  const [hostToken, setHostToken] = useState('')
+  const [hostWorkspace, setHostWorkspace] = useState('')
+  const [cloneProtocol, setCloneProtocol] = useState<CloneProtocol>('https')
+  const [hostRepos, setHostRepos] = useState<RemoteHostRepo[]>([])
+  const [hostLoading, setHostLoading] = useState(false)
+  const [hostError, setHostError] = useState<string | null>(null)
+  const [selectedHostRepoId, setSelectedHostRepoId] = useState('')
 
   const [operationLoading, setOperationLoading] = useState(false)
   const [operationMessage, setOperationMessage] = useState<string | null>(null)
@@ -138,6 +163,16 @@ function App() {
       if (detailDebounceRef.current) clearTimeout(detailDebounceRef.current)
     }
   }, [])
+
+  useEffect(() => {
+    const defaults: Record<GitHostProvider, string> = {
+      github: 'https://api.github.com',
+      gitlab: 'https://gitlab.com/api/v4',
+      bitbucket: 'https://api.bitbucket.org/2.0',
+      gitea: 'https://gitea.com/api/v1',
+    }
+    setHostApiBaseUrl(defaults[hostProvider])
+  }, [hostProvider])
 
   function laneColorForKey(laneKey: string) {
     let hash = 0
@@ -255,6 +290,139 @@ function App() {
     }
   }
 
+  async function loadRemotes(path: string) {
+    setRemoteLoading(true)
+    try {
+      const remoteList = await invoke<RemoteInfo[]>('list_remotes', { repoPath: path })
+      setRemotes(remoteList)
+      setRemoteError(null)
+      if (remoteList.length > 0 && remoteUrl.trim().length === 0) {
+        const origin = remoteList.find((x) => x.name === 'origin') ?? remoteList[0]
+        setRemoteName(origin.name)
+        setRemoteUrl(origin.fetchUrl || origin.pushUrl)
+      }
+    } catch (err) {
+      setRemotes([])
+      setRemoteError(typeof err === 'string' ? err : 'Unable to fetch remotes.')
+    } finally {
+      setRemoteLoading(false)
+    }
+  }
+
+  function normalizeBaseUrl(value: string) {
+    return value.trim().replace(/\/+$/, '')
+  }
+
+  function mapRepoUrl(repo: RemoteHostRepo, protocol: CloneProtocol) {
+    return protocol === 'ssh' && repo.sshUrl ? repo.sshUrl : repo.httpUrl
+  }
+
+  function applyHostRepoSelection(repoId: string) {
+    const selected = hostRepos.find((repo) => repo.id === repoId)
+    if (!selected) return
+    setSelectedHostRepoId(repoId)
+    setRemoteName('origin')
+    setRemoteUrl(mapRepoUrl(selected, cloneProtocol))
+  }
+
+  async function loadHostRepos() {
+    const base = normalizeBaseUrl(hostApiBaseUrl)
+    const token = hostToken.trim()
+    if (!base) {
+      setHostError('Host API base URL is required.')
+      return
+    }
+    if (!token) {
+      setHostError('Access token is required.')
+      return
+    }
+
+    setHostLoading(true)
+    setHostError(null)
+
+    try {
+      let repos: RemoteHostRepo[] = []
+      if (hostProvider === 'github') {
+        const res = await fetch(`${base}/user/repos?per_page=100&sort=updated`, {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+        })
+        if (!res.ok) throw new Error(`GitHub API failed (${res.status})`)
+        const data = await res.json() as Array<Record<string, unknown>>
+        repos = data.map((repo) => ({
+          id: String(repo.id ?? ''),
+          name: String(repo.name ?? ''),
+          fullName: String(repo.full_name ?? repo.name ?? ''),
+          httpUrl: String(repo.clone_url ?? ''),
+          sshUrl: String(repo.ssh_url ?? ''),
+          defaultBranch: typeof repo.default_branch === 'string' ? repo.default_branch : null,
+        }))
+      } else if (hostProvider === 'gitlab') {
+        const res = await fetch(`${base}/projects?membership=true&simple=true&per_page=100&order_by=last_activity_at&sort=desc`, {
+          headers: { 'PRIVATE-TOKEN': token },
+        })
+        if (!res.ok) throw new Error(`GitLab API failed (${res.status})`)
+        const data = await res.json() as Array<Record<string, unknown>>
+        repos = data.map((repo) => ({
+          id: String(repo.id ?? ''),
+          name: String(repo.name ?? ''),
+          fullName: String(repo.path_with_namespace ?? repo.name ?? ''),
+          httpUrl: String(repo.http_url_to_repo ?? ''),
+          sshUrl: String(repo.ssh_url_to_repo ?? ''),
+          defaultBranch: typeof repo.default_branch === 'string' ? repo.default_branch : null,
+        }))
+      } else if (hostProvider === 'bitbucket') {
+        if (!hostWorkspace.trim()) throw new Error('Bitbucket workspace is required.')
+        const workspace = encodeURIComponent(hostWorkspace.trim())
+        const res = await fetch(`${base}/repositories/${workspace}?pagelen=100&sort=-updated_on`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (!res.ok) throw new Error(`Bitbucket API failed (${res.status})`)
+        const payload = await res.json() as { values?: Array<Record<string, unknown>> }
+        repos = (payload.values ?? []).map((repo) => {
+          const links = (repo.links as { clone?: Array<{ name?: string; href?: string }> } | undefined)?.clone ?? []
+          const https = links.find((x) => x.name === 'https')?.href ?? ''
+          const ssh = links.find((x) => x.name === 'ssh')?.href ?? ''
+          return {
+            id: String(repo.uuid ?? repo.full_name ?? repo.name ?? ''),
+            name: String(repo.name ?? ''),
+            fullName: String(repo.full_name ?? repo.name ?? ''),
+            httpUrl: https,
+            sshUrl: ssh,
+            defaultBranch: null,
+          }
+        })
+      } else {
+        const res = await fetch(`${base}/user/repos?limit=100&page=1`, {
+          headers: { Authorization: `token ${token}` },
+        })
+        if (!res.ok) throw new Error(`Gitea API failed (${res.status})`)
+        const data = await res.json() as Array<Record<string, unknown>>
+        repos = data.map((repo) => ({
+          id: String(repo.id ?? ''),
+          name: String(repo.name ?? ''),
+          fullName: String(repo.full_name ?? repo.name ?? ''),
+          httpUrl: String(repo.clone_url ?? ''),
+          sshUrl: String(repo.ssh_url ?? ''),
+          defaultBranch: typeof repo.default_branch === 'string' ? repo.default_branch : null,
+        }))
+      }
+
+      setHostRepos(repos.filter((repo) => repo.httpUrl || repo.sshUrl))
+      if (repos.length > 0) {
+        const first = repos.find((repo) => repo.httpUrl || repo.sshUrl)
+        if (first) applyHostRepoSelection(first.id)
+      } else {
+        setSelectedHostRepoId('')
+      }
+    } catch (err) {
+      setHostRepos([])
+      setSelectedHostRepoId('')
+      setHostError(typeof err === 'string' ? err : 'Unable to load remote host repositories.')
+    } finally {
+      setHostLoading(false)
+    }
+  }
+
   function handleDragStart(event: DragEvent<HTMLButtonElement>, commitHash: string) {
     event.dataTransfer.setData('text/plain', commitHash)
     event.dataTransfer.effectAllowed = 'copy'
@@ -322,6 +490,7 @@ function App() {
     }
 
     await loadSecondaryData(effectivePath)
+    await loadRemotes(effectivePath)
   }
 
   function onSelectCommit(commitHash: string) {
@@ -355,21 +524,23 @@ function App() {
       const nativeSelected = await invoke<string | null>('pick_repo_folder')
       if (typeof nativeSelected === 'string' && nativeSelected.trim().length > 0) {
         await refreshRepository(undefined, nativeSelected)
-        return
       }
-      const selected = await open({ directory: true, multiple: false, title: 'Select repository folder' })
-      const fallbackPath = Array.isArray(selected) ? selected[0] : selected
-      if (typeof fallbackPath === 'string' && fallbackPath.trim().length > 0) {
-        await refreshRepository(undefined, fallbackPath)
+    } catch {
+      try {
+        const selected = await open({ directory: true, multiple: false, title: 'Select repository folder' })
+        const fallbackPath = Array.isArray(selected) ? selected[0] : selected
+        if (typeof fallbackPath === 'string' && fallbackPath.trim().length > 0) {
+          await refreshRepository(undefined, fallbackPath)
+        }
+      } catch (err: unknown) {
+        const message =
+          typeof err === 'string'
+            ? err
+            : err && typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string'
+              ? (err as { message: string }).message
+              : JSON.stringify(err)
+        setStatusError(`Unable to open folder picker: ${message}`)
       }
-    } catch (err: unknown) {
-      const message =
-        typeof err === 'string'
-          ? err
-          : err && typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string'
-            ? (err as { message: string }).message
-            : JSON.stringify(err)
-      setStatusError(`Unable to open folder picker: ${message}`)
     }
   }
 
@@ -388,6 +559,27 @@ function App() {
       setOperationLoading(false)
     }
   }
+
+  async function configureRemoteAndReconcile() {
+    if (!status?.repoPath) return
+    if (!remoteName.trim() || !remoteUrl.trim()) {
+      setRemoteError('Remote name and URL are required.')
+      return
+    }
+    setRemoteError(null)
+    await runAction(
+      'configure_remote_and_reconcile',
+      { remoteName: remoteName.trim(), remoteUrl: remoteUrl.trim() },
+      `Remote ${remoteName.trim()} reconciled.`,
+    )
+  }
+
+  useEffect(() => {
+    if (!selectedHostRepoId) return
+    const selected = hostRepos.find((repo) => repo.id === selectedHostRepoId)
+    if (!selected) return
+    setRemoteUrl(mapRepoUrl(selected, cloneProtocol))
+  }, [cloneProtocol, hostRepos, selectedHostRepoId])
 
   return (
     <main className="app theme-light">
@@ -427,11 +619,129 @@ function App() {
           ) : null}
           {statusError ? <p className="error">{statusError}</p> : null}
 
+          <h3>Remotes</h3>
+          {remoteLoading ? <p>Loading remotes...</p> : null}
+          {remoteError ? <p className="error">{remoteError}</p> : null}
+          {remotes.length > 0 ? (
+            <div className="stack">
+              {remotes.map((remote) => (
+                <div key={remote.name} className="mini-row">
+                  <span>{remote.name}</span>
+                  <span className="file-status">{remote.fetchUrl || remote.pushUrl || '(no url)'}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p>No remotes configured.</p>
+          )}
+          <div className="stack">
+            <select value={hostProvider} onChange={(e) => setHostProvider(e.target.value as GitHostProvider)}>
+              <option value="github">GitHub</option>
+              <option value="gitlab">GitLab</option>
+              <option value="bitbucket">Bitbucket</option>
+              <option value="gitea">Gitea</option>
+            </select>
+            <input
+              placeholder="host api base url"
+              value={hostApiBaseUrl}
+              onChange={(e) => setHostApiBaseUrl(e.target.value)}
+            />
+            {hostProvider === 'bitbucket' ? (
+              <input
+                placeholder="bitbucket workspace"
+                value={hostWorkspace}
+                onChange={(e) => setHostWorkspace(e.target.value)}
+              />
+            ) : null}
+            <input
+              placeholder="access token"
+              type="password"
+              value={hostToken}
+              onChange={(e) => setHostToken(e.target.value)}
+            />
+            <button
+              onClick={() => void loadHostRepos()}
+              disabled={hostLoading || !hostToken.trim() || !hostApiBaseUrl.trim()}
+            >
+              {hostLoading ? 'Connecting...' : 'Login + Load Host Repos'}
+            </button>
+            {hostError ? <p className="error">{hostError}</p> : null}
+            {hostRepos.length > 0 ? (
+              <>
+                <select value={selectedHostRepoId} onChange={(e) => applyHostRepoSelection(e.target.value)}>
+                  {hostRepos.map((repo) => (
+                    <option key={repo.id} value={repo.id}>
+                      {repo.fullName}
+                    </option>
+                  ))}
+                </select>
+                <select value={cloneProtocol} onChange={(e) => setCloneProtocol(e.target.value as CloneProtocol)}>
+                  <option value="https">https</option>
+                  <option value="ssh">ssh</option>
+                </select>
+                <button
+                  onClick={() => {
+                    const selected = hostRepos.find((repo) => repo.id === selectedHostRepoId)
+                    if (selected) {
+                      setRemoteName('origin')
+                      setRemoteUrl(mapRepoUrl(selected, cloneProtocol))
+                    }
+                  }}
+                  disabled={!selectedHostRepoId}
+                >
+                  Use Selected Repo
+                </button>
+              </>
+            ) : null}
+            <input
+              placeholder="remote name (e.g. origin)"
+              value={remoteName}
+              onChange={(e) => setRemoteName(e.target.value)}
+            />
+            <input
+              placeholder="remote url (https://... or git@...)"
+              value={remoteUrl}
+              onChange={(e) => setRemoteUrl(e.target.value)}
+            />
+            <button
+              onClick={() => void configureRemoteAndReconcile()}
+              disabled={operationLoading || !remoteName.trim() || !remoteUrl.trim()}
+            >
+              Set Remote + Reconcile
+            </button>
+            <div className="mini-actions">
+              <button
+                onClick={() =>
+                  void runAction(
+                    'pull_remote',
+                    { remoteName: remoteName.trim(), branch: status?.branch ?? '' },
+                    `Pulled ${remoteName.trim()}/${status?.branch ?? ''}`,
+                  )
+                }
+                disabled={operationLoading || !remoteName.trim() || !status?.branch || status.branch === 'HEAD'}
+              >
+                Pull
+              </button>
+              <button
+                onClick={() =>
+                  void runAction(
+                    'push_remote',
+                    { remoteName: remoteName.trim(), branch: status?.branch ?? '' },
+                    `Pushed ${status?.branch ?? ''} to ${remoteName.trim()}`,
+                  )
+                }
+                disabled={operationLoading || !remoteName.trim() || !status?.branch || status.branch === 'HEAD'}
+              >
+                Push
+              </button>
+            </div>
+          </div>
+
           <h3>Conflict Resolution</h3>
           {conflictsLoading ? <p>Loading conflicts...</p> : null}
           {conflictsError ? <p className="error">{conflictsError}</p> : null}
           {conflicts.map((item) => (
-            <div key={item.path} className="mini-row">
+            <div key={item.path} className="mini-row conflict-row">
               <span>{item.state} {item.path}</span>
               <div className="mini-actions">
                 <button onClick={() => void runAction('resolve_conflict', { filePath: item.path, strategy: 'ours' }, `Resolved ${item.path} using ours`)} disabled={operationLoading}>Ours</button>

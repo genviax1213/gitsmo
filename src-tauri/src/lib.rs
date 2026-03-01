@@ -75,6 +75,14 @@ struct ReflogEntry {
   date: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteInfo {
+  name: String,
+  fetch_url: String,
+  push_url: String,
+}
+
 fn ensure_repo_path(repo_path: &str) -> Result<(), String> {
   if repo_path.trim().is_empty() {
     return Err("Repository path is required.".to_string());
@@ -659,6 +667,119 @@ fn list_reflog(repo_path: String, limit: Option<u32>) -> Result<Vec<ReflogEntry>
 }
 
 #[tauri::command]
+fn list_remotes(repo_path: String) -> Result<Vec<RemoteInfo>, String> {
+  ensure_repo_path(&repo_path)?;
+  let output = run_git(&repo_path, &["remote", "-v"], "remote -v")?;
+  let mut by_name: HashMap<String, RemoteInfo> = HashMap::new();
+
+  for line in output.lines() {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if parts.len() < 3 {
+      continue;
+    }
+    let name = parts[0].trim().to_string();
+    let url = parts[1].trim().to_string();
+    let kind = parts[2].trim();
+    let entry = by_name.entry(name.clone()).or_insert(RemoteInfo {
+      name,
+      fetch_url: String::new(),
+      push_url: String::new(),
+    });
+    if kind.contains("(fetch)") {
+      entry.fetch_url = url;
+    } else if kind.contains("(push)") {
+      entry.push_url = url;
+    }
+  }
+
+  let mut remotes: Vec<RemoteInfo> = by_name.into_values().collect();
+  remotes.sort_by(|a, b| a.name.cmp(&b.name));
+  Ok(remotes)
+}
+
+#[tauri::command]
+fn configure_remote_and_reconcile(
+  repo_path: String,
+  remote_name: String,
+  remote_url: String,
+) -> Result<String, String> {
+  ensure_repo_path(&repo_path)?;
+  let name = remote_name.trim();
+  let url = remote_url.trim();
+  if name.is_empty() {
+    return Err("Remote name is required.".to_string());
+  }
+  if url.is_empty() {
+    return Err("Remote URL is required.".to_string());
+  }
+
+  let remote_exists = run_git(&repo_path, &["remote", "get-url", name], "remote get-url").is_ok();
+  if remote_exists {
+    run_git(&repo_path, &["remote", "set-url", name, url], "remote set-url")?;
+    let _ = run_git(
+      &repo_path,
+      &["remote", "set-url", "--push", name, url],
+      "remote set-url --push",
+    );
+  } else {
+    run_git(&repo_path, &["remote", "add", name, url], "remote add")?;
+  }
+
+  run_git(&repo_path, &["fetch", "--prune", name], "fetch --prune")?;
+
+  if let Ok(branch) = run_git(&repo_path, &["rev-parse", "--abbrev-ref", "HEAD"], "rev-parse") {
+    let current = branch.trim();
+    if !current.is_empty() && current != "HEAD" {
+      let upstream = format!("{name}/{current}");
+      let _ = run_git(
+        &repo_path,
+        &["branch", "--set-upstream-to", &upstream, current],
+        "branch --set-upstream-to",
+      );
+    }
+  }
+
+  Ok(format!("Remote {name} configured and reconciled."))
+}
+
+#[tauri::command]
+fn pull_remote(repo_path: String, remote_name: String, branch: String) -> Result<String, String> {
+  ensure_repo_path(&repo_path)?;
+  let remote = remote_name.trim();
+  let local_branch = branch.trim();
+  if remote.is_empty() {
+    return Err("Remote name is required.".to_string());
+  }
+  if local_branch.is_empty() || local_branch == "HEAD" {
+    return Err("A checked-out branch is required for pull.".to_string());
+  }
+
+  run_git(&repo_path, &["fetch", "--prune", remote], "fetch --prune")?;
+  run_git(
+    &repo_path,
+    &["pull", "--ff-only", remote, local_branch],
+    "pull --ff-only",
+  )?;
+  Ok(format!("Pulled {remote}/{local_branch}"))
+}
+
+#[tauri::command]
+fn push_remote(repo_path: String, remote_name: String, branch: String) -> Result<String, String> {
+  ensure_repo_path(&repo_path)?;
+  let remote = remote_name.trim();
+  let local_branch = branch.trim();
+  if remote.is_empty() {
+    return Err("Remote name is required.".to_string());
+  }
+  if local_branch.is_empty() || local_branch == "HEAD" {
+    return Err("A checked-out branch is required for push.".to_string());
+  }
+
+  run_git(&repo_path, &["push", remote, local_branch], "push")?;
+  Ok(format!("Pushed {local_branch} to {remote}"))
+}
+
+#[tauri::command]
 fn pick_repo_folder() -> Option<String> {
   rfd::FileDialog::new()
     .pick_folder()
@@ -734,6 +855,10 @@ pub fn run() {
         abort_operation,
         cherry_pick_commit,
         list_reflog,
+        list_remotes,
+        configure_remote_and_reconcile,
+        pull_remote,
+        push_remote,
         restore_reflog,
         pick_repo_folder
     ])
