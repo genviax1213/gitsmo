@@ -658,6 +658,13 @@ fn list_reflog(repo_path: String, limit: Option<u32>) -> Result<Vec<ReflogEntry>
   Ok(rows)
 }
 
+#[tauri::command]
+fn pick_repo_folder() -> Option<String> {
+  rfd::FileDialog::new()
+    .pick_folder()
+    .map(|path| path.display().to_string())
+}
+
 #[cfg(test)]
 mod tests {
   use super::parse_decorations;
@@ -727,7 +734,8 @@ pub fn run() {
         abort_operation,
         cherry_pick_commit,
         list_reflog,
-        restore_reflog
+        restore_reflog,
+        pick_repo_folder
     ])
     .run(tauri::generate_context!())
     .expect("error while running tauri application");

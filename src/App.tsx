@@ -41,7 +41,7 @@ type ConflictFile = { path: string; state: string }
 type ReflogEntry = { hash: string; selector: string; subject: string; date: string }
 
 const REPO_PATH_KEY = 'gitsmo:lastRepoPath'
-const LANE_COLORS = ['#00d7c3', '#00b7ff', '#2d7bff', '#d934ff', '#53e067', '#f59e0b']
+const LANE_COLORS = ['#61afef', '#98c379', '#e5c07b', '#e06c75', '#c678dd', '#56b6c2']
 const LANE_GAP = 26
 const ROW_HEIGHT = 34
 const NODE_RADIUS = 6
@@ -85,8 +85,6 @@ function App() {
   const [rebaseTarget, setRebaseTarget] = useState('')
   const [reflogMode, setReflogMode] = useState<'soft' | 'mixed' | 'hard'>('soft')
   const [selectedReflogHash, setSelectedReflogHash] = useState('')
-  const [theme, setTheme] = useState<'glass' | 'midnight'>('glass')
-
   const graphListRef = useRef<HTMLDivElement | null>(null)
   const detailCacheRef = useRef<Map<string, CommitDetails>>(new Map())
   const diffCacheRef = useRef<Map<string, string>>(new Map())
@@ -145,6 +143,23 @@ function App() {
     let hash = 0
     for (let i = 0; i < laneKey.length; i += 1) hash = (hash * 31 + laneKey.charCodeAt(i)) >>> 0
     return LANE_COLORS[hash % LANE_COLORS.length]
+  }
+
+  function hasMeaningfulStatus(code: string) {
+    const normalized = code.trim()
+    return normalized.length > 0 && normalized !== '.' && normalized !== '?'
+  }
+
+  function canStage(change: RepoChange) {
+    return hasMeaningfulStatus(change.unstaged)
+  }
+
+  function canUnstage(change: RepoChange) {
+    return hasMeaningfulStatus(change.staged)
+  }
+
+  function canClear(change: RepoChange) {
+    return hasMeaningfulStatus(change.unstaged)
   }
 
   async function loadCommitDetails(path: string, commitHash: string) {
@@ -336,8 +351,26 @@ function App() {
   }
 
   async function chooseRepositoryFolder() {
-    const selected = await open({ directory: true, multiple: false, title: 'Select repository folder' })
-    if (typeof selected === 'string') await refreshRepository(undefined, selected)
+    try {
+      const nativeSelected = await invoke<string | null>('pick_repo_folder')
+      if (typeof nativeSelected === 'string' && nativeSelected.trim().length > 0) {
+        await refreshRepository(undefined, nativeSelected)
+        return
+      }
+      const selected = await open({ directory: true, multiple: false, title: 'Select repository folder' })
+      const fallbackPath = Array.isArray(selected) ? selected[0] : selected
+      if (typeof fallbackPath === 'string' && fallbackPath.trim().length > 0) {
+        await refreshRepository(undefined, fallbackPath)
+      }
+    } catch (err: unknown) {
+      const message =
+        typeof err === 'string'
+          ? err
+          : err && typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string'
+            ? (err as { message: string }).message
+            : JSON.stringify(err)
+      setStatusError(`Unable to open folder picker: ${message}`)
+    }
   }
 
   async function runAction(name: string, payload: Record<string, unknown>, successMsg: string) {
@@ -357,7 +390,7 @@ function App() {
   }
 
   return (
-    <main className={`app theme-${theme}`}>
+    <main className="app theme-light">
       <header className="topbar">
         <div className="brand">
           <h1>gitsmo</h1>
@@ -365,9 +398,6 @@ function App() {
         </div>
         <div className="header-actions">
           <span className="pill">Tauri + Rust + React</span>
-          <button className="theme-toggle" onClick={() => setTheme(theme === 'glass' ? 'midnight' : 'glass')}>
-            {theme === 'glass' ? 'Midnight' : 'Glass'} Theme
-          </button>
         </div>
       </header>
 
@@ -378,7 +408,7 @@ function App() {
             <label htmlFor="repo-path">Local repo path</label>
             <input id="repo-path" type="text" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} />
             <div className="actions">
-              <button type="button" onClick={chooseRepositoryFolder} disabled={statusLoading || graphLoading}>
+              <button type="button" onClick={chooseRepositoryFolder}>
                 Choose Folder
               </button>
               <button type="submit" disabled={statusLoading || graphLoading}>
@@ -412,13 +442,30 @@ function App() {
           ))}
 
           <h3>Staging</h3>
-          {status?.changes.slice(0, 8).map((c) => (
-            <div key={c.path} className="mini-row">
-              <span>{c.path}</span>
+          {status?.changes.slice(0, 8).map((change) => (
+            <div key={change.path} className="mini-row">
+              <span>{change.path}</span>
+              <span className="file-status">staged: {change.staged || '-'} • unstaged: {change.unstaged || '-'}</span>
               <div className="mini-actions">
-                <button onClick={() => void runAction('stage_file', { filePath: c.path }, `Staged ${c.path}`)} disabled={operationLoading}>Stage</button>
-                <button onClick={() => void runAction('unstage_file', { filePath: c.path }, `Unstaged ${c.path}`)} disabled={operationLoading}>Unstage</button>
-                <button onClick={() => void runAction('discard_file', { filePath: c.path }, `Discarded ${c.path}`)} disabled={operationLoading}>Discard</button>
+                <button
+                  onClick={() => void runAction('stage_file', { filePath: change.path }, `Staged ${change.path}`)}
+                  disabled={operationLoading || !canStage(change)}
+                >
+                  Stage
+                </button>
+                <button
+                  onClick={() => void runAction('unstage_file', { filePath: change.path }, `Unstaged ${change.path}`)}
+                  disabled={operationLoading || !canUnstage(change)}
+                >
+                  Unstage
+                </button>
+                <button
+                  onClick={() => void runAction('discard_file', { filePath: change.path }, `Cleared ${change.path}`)}
+                  disabled={operationLoading || !canClear(change)}
+                  title="Discard unstaged working-tree changes for this file"
+                >
+                  Clear
+                </button>
               </div>
             </div>
           ))}

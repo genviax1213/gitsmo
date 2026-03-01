@@ -1,5 +1,6 @@
 :root {
   font-family:
+    "Segoe UI Variable Text",
     "Segoe WPC",
     "Segoe UI",
     -apple-system,
@@ -9,9 +10,9 @@
     "Noto Sans",
     sans-serif;
   line-height: 1.5;
-  font-weight: 400;
-  color: #1c2536;
-  background: #f4f7fc;
+  font-weight: 350;
+  color: #e7eef8;
+  background: #071428;
 
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -23,5 +24,16 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background: linear-gradient(180deg, #f7f9fd 0%, #eef3fb 100%);
+  background:
+    radial-gradient(circle at 14% -12%, rgba(224, 180, 74, 0.34) 0, rgba(224, 180, 74, 0) 34%),
+    radial-gradient(circle at 96% 8%, rgba(92, 137, 201, 0.3) 0, rgba(92, 137, 201, 0) 30%),
+    linear-gradient(150deg, #071428 0%, #102a4f 48%, #1a3b64 100%);
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-weight: inherit;
 }
